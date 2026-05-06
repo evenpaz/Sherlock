@@ -1,0 +1,146 @@
+USER AUTHENTICATION & AUTHORIZATION
+Business Specification — Version 1.0
+Last Updated: 2024-02-01
+Owner: Platform Team
+
+================================================================================
+1. OVERVIEW
+================================================================================
+
+This document defines the business requirements for the user authentication and
+authorization system. The system must support secure user registration, login,
+session management, and role-based access control (RBAC) for the platform.
+
+The authentication system is the entry point to all platform services and must
+meet both security and usability requirements, including multi-factor authentication
+and enterprise SSO compatibility.
+
+================================================================================
+2. USER REGISTRATION FLOW
+================================================================================
+
+Step 1 — User submits registration form with: email address, password, first name,
+          last name, and optional company name.
+Step 2 — System validates: email format, password strength (min 8 chars, at least
+          one uppercase, one number, one special character), email uniqueness.
+Step 3 — If validation passes, a user account is created in PENDING state.
+Step 4 — A verification email is sent containing a time-limited token (expires 24h).
+Step 5 — User clicks the verification link; account transitions to ACTIVE state.
+Step 6 — If the verification link expires, the user may request a new one.
+Step 7 — Unverified accounts are purged after 7 days.
+
+Business Rule: One account per email address. Duplicate registrations return a
+               generic "if this email is registered, you'll receive a confirmation"
+               response to prevent email enumeration.
+
+================================================================================
+3. LOGIN FLOW
+================================================================================
+
+3.1 Standard Email/Password Login
+-----------------------------------
+Step 1 — User submits email and password.
+Step 2 — System looks up account by email. If not found, returns generic error
+          (prevents email enumeration).
+Step 3 — Password is verified against the bcrypt hash.
+Step 4 — If MFA is enabled for the account, issue a temporary challenge token and
+          prompt for the second factor (see §4).
+Step 5 — On success, issue an access token (JWT, 1-hour TTL) and a refresh token
+          (opaque, 30-day TTL, stored server-side).
+Step 6 — Failed login attempts are tracked. After 5 consecutive failures within
+          15 minutes, the account is temporarily locked for 30 minutes.
+Step 7 — Account lockout triggers an email notification to the account owner.
+
+3.2 OAuth 2.0 Social Login (Phase 2 Roadmap)
+---------------------------------------------
+- Supported providers: Google, Microsoft, GitHub.
+- Linked accounts share the same user profile as email/password accounts.
+
+================================================================================
+4. MULTI-FACTOR AUTHENTICATION (MFA)
+================================================================================
+
+Supported second factors:
+- TOTP (Time-based One-Time Password) via Google Authenticator / Authy.
+- SMS OTP: 6-digit code sent via SMS, valid for 5 minutes.
+- Email OTP: 6-digit code sent to account email, valid for 10 minutes.
+
+MFA enrollment:
+- Users opt-in to MFA from the account settings page.
+- TOTP setup requires scanning a QR code and confirming with a valid code.
+- Backup codes: 8 single-use codes generated at MFA enrollment for account recovery.
+
+Admin policy:
+- Organization admins can mandate MFA for all members of their organization.
+- Non-compliant accounts have access suspended until MFA is enrolled.
+
+================================================================================
+5. SESSION MANAGEMENT
+================================================================================
+
+- Access tokens (JWT) have a 1-hour TTL and are stateless (verified by signature).
+- Refresh tokens are stored in the sessions table with device fingerprint binding.
+- Token refresh requires: valid refresh token + matching device fingerprint.
+- Refresh tokens are rotated on every use (refresh token rotation).
+- "Remember me": extends refresh token TTL to 90 days instead of 30 days.
+- Concurrent sessions: max 5 active sessions per user (oldest revoked on 6th login).
+- Users can view and revoke individual sessions from account settings.
+- Global logout (revoke all sessions) is available for security incidents.
+
+================================================================================
+6. PASSWORD MANAGEMENT
+================================================================================
+
+Password Reset Flow:
+Step 1 — User requests password reset by entering their email.
+Step 2 — If email exists, a reset link is emailed (token TTL: 1 hour, single-use).
+Step 3 — User submits new password via the reset link.
+Step 4 — All existing sessions are invalidated on successful password reset.
+Step 5 — Confirmation email is sent to account email.
+
+Password Policy:
+- Minimum 8 characters, maximum 128 characters.
+- Must contain: 1 uppercase, 1 lowercase, 1 digit, 1 special character.
+- Cannot be one of the last 5 passwords.
+- Cannot contain the user's first name, last name, or email address.
+
+================================================================================
+7. ROLE-BASED ACCESS CONTROL (RBAC)
+================================================================================
+
+Built-in Roles:
+- SUPER_ADMIN  : Full platform access, user management, billing.
+- ADMIN        : Organization management, member management.
+- DEVELOPER    : API access, project management, read billing.
+- VIEWER       : Read-only access to projects and reports.
+- BILLING      : Access to billing and invoices only.
+
+Role assignment:
+- SUPER_ADMIN is assigned internally (not via API).
+- Admins can assign roles ADMIN and below to members of their organization.
+- A user can hold multiple roles within different organizations.
+- Permissions are evaluated at request time; no caching of role decisions.
+
+================================================================================
+8. SECURITY REQUIREMENTS
+================================================================================
+
+- Passwords stored as bcrypt hashes (cost factor 12).
+- All tokens signed with RS256 (asymmetric JWT signing).
+- Token revocation list maintained for compromised tokens.
+- All authentication events logged: login, logout, failed attempt, MFA, password change.
+- Suspicious activity detection: logins from new geographies trigger email alert.
+- GDPR: account deletion anonymizes PII within 30 days; auth logs retained 1 year.
+
+================================================================================
+9. BUSINESS RULES SUMMARY
+================================================================================
+
+BR-001: Passwords must be stored as bcrypt hashes — never plaintext or reversible.
+BR-002: Email enumeration must be prevented on all auth endpoints.
+BR-003: Account lockout after 5 failed logins within 15 minutes (30-minute lock).
+BR-004: All active sessions must be invalidated on password reset.
+BR-005: Refresh tokens are single-use and rotated on each refresh.
+BR-006: MFA backup codes are single-use; regeneration invalidates previous codes.
+BR-007: Max 5 concurrent sessions per user.
+BR-008: Password reset tokens are single-use and expire after 1 hour.

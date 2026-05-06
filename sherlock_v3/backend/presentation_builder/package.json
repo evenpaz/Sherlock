@@ -1,0 +1,12 @@
+{
+  "name": "sherlock-presentation-builder",
+  "version": "1.0.0",
+  "main": "builder.js",
+  "dependencies": {
+    "pptxgenjs": "^3.12.0",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0",
+    "react-icons": "^4.12.0",
+    "sharp": "^0.33.0"
+  }
+}

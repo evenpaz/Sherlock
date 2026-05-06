@@ -1,0 +1,304 @@
+{
+  "info": {
+    "_postman_id": "f8a9b2c3-d4e5-6789-abcd-ef0123456789",
+    "name": "Payment Gateway API v2",
+    "description": "Complete REST API collection for the Payment Gateway service. Requires X-API-Key and Bearer token authentication on all requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://api.payments.example.com/v1", "type": "string" },
+    { "key": "api_key", "value": "pk_live_your_api_key_here", "type": "string" },
+    { "key": "access_token", "value": "", "type": "string" },
+    { "key": "payment_id", "value": "pay_9f8e7d6c5b4a", "type": "string" },
+    { "key": "refund_id", "value": "ref_abc123def456", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Payments",
+      "item": [
+        {
+          "name": "Create Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-API-Key", "value": "{{api_key}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000,\n  \"currency\": \"USD\",\n  \"payment_method\": {\n    \"type\": \"card\",\n    \"token\": \"tok_visa\"\n  },\n  \"merchant_id\": \"merch_001\",\n  \"order_id\": \"order_abc123\",\n  \"description\": \"Premium subscription\",\n  \"capture_immediately\": true,\n  \"customer\": {\n    \"id\": \"cust_xyz\",\n    \"email\": \"user@example.com\",\n    \"ip_address\": \"203.0.113.42\"\n  },\n  \"metadata\": {\n    \"product_id\": \"prod_premium\",\n    \"subscription_id\": \"sub_456\"\n  }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/payments",
+              "host": ["{{base_url}}"],
+              "path": ["payments"]
+            },
+            "description": "Creates a new payment transaction. Runs synchronous fraud checks and charges the customer immediately if capture_immediately is true."
+          },
+          "response": [
+            {
+              "name": "201 - Payment Succeeded",
+              "status": "Created",
+              "code": 201,
+              "header": [
+                { "key": "Content-Type", "value": "application/json" }
+              ],
+              "body": "{\n  \"id\": \"pay_9f8e7d6c5b4a\",\n  \"status\": \"succeeded\",\n  \"amount\": 5000,\n  \"amount_captured\": 5000,\n  \"currency\": \"USD\",\n  \"payment_method_type\": \"card\",\n  \"card_last4\": \"4242\",\n  \"card_brand\": \"visa\",\n  \"merchant_id\": \"merch_001\",\n  \"order_id\": \"order_abc123\",\n  \"description\": \"Premium subscription\",\n  \"created_at\": \"2024-03-05T10:30:00Z\",\n  \"captured_at\": \"2024-03-05T10:30:01Z\",\n  \"authorization_code\": \"AUTH_78901\",\n  \"fraud_score\": 12,\n  \"three_ds_used\": false,\n  \"metadata\": { \"product_id\": \"prod_premium\", \"subscription_id\": \"sub_456\" }\n}"
+            },
+            {
+              "name": "402 - Card Declined",
+              "status": "Payment Required",
+              "code": 402,
+              "header": [
+                { "key": "Content-Type", "value": "application/json" }
+              ],
+              "body": "{\n  \"error\": {\n    \"code\": \"card_declined\",\n    \"message\": \"Your card was declined.\",\n    \"decline_code\": \"insufficient_funds\",\n    \"payment_id\": \"pay_failed_xyz\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Payment by ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-API-Key", "value": "{{api_key}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/payments/{{payment_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["payments", "{{payment_id}}"]
+            },
+            "description": "Retrieves the full details of a payment by its ID."
+          },
+          "response": [
+            {
+              "name": "200 - Payment Found",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                { "key": "Content-Type", "value": "application/json" }
+              ],
+              "body": "{\n  \"id\": \"pay_9f8e7d6c5b4a\",\n  \"status\": \"succeeded\",\n  \"amount\": 5000,\n  \"amount_captured\": 5000,\n  \"currency\": \"USD\",\n  \"payment_method_type\": \"card\",\n  \"card_last4\": \"4242\",\n  \"card_brand\": \"visa\",\n  \"merchant_id\": \"merch_001\",\n  \"order_id\": \"order_abc123\",\n  \"created_at\": \"2024-03-05T10:30:00Z\",\n  \"captured_at\": \"2024-03-05T10:30:01Z\",\n  \"fraud_score\": 12\n}"
+            },
+            {
+              "name": "404 - Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                { "key": "Content-Type", "value": "application/json" }
+              ],
+              "body": "{\n  \"error\": { \"code\": \"not_found\", \"message\": \"Payment 'pay_xxx' not found.\" }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Capture Authorized Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-API-Key", "value": "{{api_key}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/payments/{{payment_id}}/capture",
+              "host": ["{{base_url}}"],
+              "path": ["payments", "{{payment_id}}", "capture"]
+            },
+            "description": "Captures funds for a pre-authorized payment. Must be called within 7 days of authorization. Supports partial capture."
+          },
+          "response": [
+            {
+              "name": "200 - Captured",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": \"pay_9f8e7d6c5b4a\",\n  \"status\": \"succeeded\",\n  \"amount_captured\": 5000,\n  \"captured_at\": \"2024-03-06T09:00:00Z\"\n}"
+            },
+            {
+              "name": "409 - Already Captured",
+              "status": "Conflict",
+              "code": 409,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"error\": { \"code\": \"already_captured\", \"message\": \"Payment has already been captured.\" }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Void Authorized Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-API-Key", "value": "{{api_key}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/payments/{{payment_id}}/void",
+              "host": ["{{base_url}}"],
+              "path": ["payments", "{{payment_id}}", "void"]
+            },
+            "description": "Voids a pre-authorized payment, releasing the hold on customer funds. Only valid while status is 'authorized'."
+          },
+          "response": [
+            {
+              "name": "200 - Voided",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": \"pay_9f8e7d6c5b4a\",\n  \"status\": \"voided\",\n  \"voided_at\": \"2024-03-06T10:00:00Z\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Refunds",
+      "item": [
+        {
+          "name": "Create Refund",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-API-Key", "value": "{{api_key}}" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payment_id\": \"{{payment_id}}\",\n  \"amount\": 2500,\n  \"reason\": \"customer_request\",\n  \"metadata\": { \"support_ticket\": \"TKT-00123\" }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/refunds",
+              "host": ["{{base_url}}"],
+              "path": ["refunds"]
+            },
+            "description": "Creates a full or partial refund on a previously captured payment. Refunds must be initiated within 180 days of the original charge."
+          },
+          "response": [
+            {
+              "name": "201 - Refund Created",
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": \"ref_abc123def456\",\n  \"payment_id\": \"pay_9f8e7d6c5b4a\",\n  \"amount\": 2500,\n  \"currency\": \"USD\",\n  \"status\": \"pending\",\n  \"reason\": \"customer_request\",\n  \"created_at\": \"2024-03-07T11:00:00Z\",\n  \"estimated_arrival\": \"2024-03-12T00:00:00Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Refund by ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-API-Key", "value": "{{api_key}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/refunds/{{refund_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["refunds", "{{refund_id}}"]
+            },
+            "description": "Retrieves the current status of a refund by its ID."
+          },
+          "response": [
+            {
+              "name": "200 - Refund Found",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": \"ref_abc123def456\",\n  \"payment_id\": \"pay_9f8e7d6c5b4a\",\n  \"amount\": 2500,\n  \"currency\": \"USD\",\n  \"status\": \"succeeded\",\n  \"reason\": \"customer_request\",\n  \"created_at\": \"2024-03-07T11:00:00Z\",\n  \"processed_at\": \"2024-03-08T14:22:00Z\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "item": [
+        {
+          "name": "Register Webhook Endpoint",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-API-Key", "value": "{{api_key}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"url\": \"https://merchant.example.com/webhooks/payments\",\n  \"events\": [\"payment.succeeded\", \"refund.succeeded\", \"chargeback.created\"],\n  \"secret\": \"whsec_your_signing_secret\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/webhooks",
+              "host": ["{{base_url}}"],
+              "path": ["webhooks"]
+            },
+            "description": "Registers a new webhook endpoint to receive payment events. The secret is used to sign webhook payloads with HMAC-SHA256."
+          },
+          "response": [
+            {
+              "name": "201 - Webhook Registered",
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": \"wh_001\",\n  \"url\": \"https://merchant.example.com/webhooks/payments\",\n  \"events\": [\"payment.succeeded\", \"refund.succeeded\", \"chargeback.created\"],\n  \"active\": true,\n  \"created_at\": \"2024-03-05T08:00:00Z\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Settlements",
+      "item": [
+        {
+          "name": "List Settlement Reports",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" },
+              { "key": "X-API-Key", "value": "{{api_key}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/settlements?from_date=2024-03-01&to_date=2024-03-31&page=1&per_page=20",
+              "host": ["{{base_url}}"],
+              "path": ["settlements"],
+              "query": [
+                { "key": "from_date", "value": "2024-03-01" },
+                { "key": "to_date", "value": "2024-03-31" },
+                { "key": "page", "value": "1" },
+                { "key": "per_page", "value": "20" }
+              ]
+            },
+            "description": "Returns paginated settlement reports for the specified date range."
+          },
+          "response": [
+            {
+              "name": "200 - Settlements List",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"settlements\": [\n    {\n      \"id\": \"settle_20240306\",\n      \"date\": \"2024-03-06\",\n      \"gross_amount\": 125000,\n      \"fee_amount\": 3750,\n      \"net_amount\": 121250,\n      \"currency\": \"USD\",\n      \"transaction_count\": 47,\n      \"status\": \"completed\"\n    }\n  ],\n  \"pagination\": { \"total\": 25, \"page\": 1, \"per_page\": 20 }\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,318 @@
+USER AUTHENTICATION API
+Technical Specification — Version 1.0
+Last Updated: 2024-02-20
+Author: Platform Engineering Team
+
+NOTE: Postman API collection is not yet available for this project.
+      The collection is being prepared and will be added as api_collection.json.
+
+================================================================================
+1. BASE URL & VERSIONING
+================================================================================
+
+Production:  https://api.example.com/auth/v1
+Staging:     https://api-staging.example.com/auth/v1
+
+================================================================================
+2. AUTHENTICATION MODEL
+================================================================================
+
+The Auth Service issues two token types:
+- Access Token: signed JWT (RS256), TTL 1 hour, included in Authorization header.
+- Refresh Token: opaque 256-bit random string, TTL 30 days (90 days with remember_me).
+
+Token format in requests:
+  Authorization: Bearer <access_token>
+
+================================================================================
+3. API ENDPOINTS
+================================================================================
+
+--------------------------------------------------------------------------------
+3.1  POST /register — Register a New User
+--------------------------------------------------------------------------------
+Request Body:
+{
+  "email": "user@example.com",         // required, unique
+  "password": "SecurePass1!",          // required, min 8 chars
+  "first_name": "Jane",                // required
+  "last_name": "Doe",                  // required
+  "company_name": "Acme Corp"          // optional
+}
+
+Response 201 Created:
+{
+  "message": "Verification email sent. Please check your inbox.",
+  "user_id": "usr_abc123"
+}
+
+Response 409 Conflict (email already registered):
+{
+  "message": "If this email address is registered, you will receive a confirmation."
+}
+(Note: Same message as success to prevent email enumeration — BR-002)
+
+Response 422 Unprocessable Entity:
+{
+  "error": "validation_error",
+  "fields": [{ "field": "password", "issue": "Password does not meet complexity requirements." }]
+}
+
+--------------------------------------------------------------------------------
+3.2  POST /verify-email — Verify Email Address
+--------------------------------------------------------------------------------
+Request Body:
+{
+  "token": "eyJhbGci..."    // token from verification email
+}
+
+Response 200 OK:
+{
+  "message": "Email verified. Your account is now active.",
+  "access_token": "<jwt>",
+  "refresh_token": "<opaque>",
+  "token_type": "Bearer",
+  "expires_in": 3600
+}
+
+--------------------------------------------------------------------------------
+3.3  POST /login — Authenticate User
+--------------------------------------------------------------------------------
+Request Body:
+{
+  "email": "user@example.com",
+  "password": "SecurePass1!",
+  "remember_me": false,              // optional, extends refresh token to 90 days
+  "device_fingerprint": "fp_xyz"    // optional but recommended for session binding
+}
+
+Response 200 OK (no MFA):
+{
+  "access_token": "<jwt>",
+  "refresh_token": "<opaque>",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "user": {
+    "id": "usr_abc123",
+    "email": "user@example.com",
+    "first_name": "Jane",
+    "last_name": "Doe",
+    "roles": ["DEVELOPER"],
+    "mfa_enabled": false
+  }
+}
+
+Response 200 OK (MFA required):
+{
+  "mfa_required": true,
+  "mfa_challenge_token": "mfa_chal_xyz",   // short-lived, single-use
+  "mfa_methods": ["totp", "sms"]
+}
+
+Response 401 Unauthorized:
+{
+  "error": "invalid_credentials",
+  "message": "Invalid email or password."
+}
+
+Response 423 Locked:
+{
+  "error": "account_locked",
+  "message": "Account temporarily locked. Try again in 28 minutes.",
+  "locked_until": "2024-02-20T12:30:00Z"
+}
+
+--------------------------------------------------------------------------------
+3.4  POST /mfa/verify — Complete MFA Challenge
+--------------------------------------------------------------------------------
+Request Body:
+{
+  "mfa_challenge_token": "mfa_chal_xyz",   // from POST /login response
+  "code": "123456",                        // TOTP or OTP code
+  "method": "totp"                         // "totp" | "sms" | "email"
+}
+
+Response 200 OK: (same as POST /login success, with full tokens)
+
+Response 401 Unauthorized:
+{
+  "error": "invalid_mfa_code",
+  "message": "Invalid or expired verification code.",
+  "attempts_remaining": 2
+}
+
+--------------------------------------------------------------------------------
+3.5  POST /refresh — Refresh Access Token
+--------------------------------------------------------------------------------
+Request Body:
+{
+  "refresh_token": "<opaque>",
+  "device_fingerprint": "fp_xyz"   // must match the fingerprint used at login
+}
+
+Response 200 OK:
+{
+  "access_token": "<new_jwt>",
+  "refresh_token": "<new_opaque>",  // rotated — old token is invalidated
+  "token_type": "Bearer",
+  "expires_in": 3600
+}
+
+Response 401 Unauthorized:
+{
+  "error": "invalid_refresh_token",
+  "message": "Refresh token is invalid, expired, or has been revoked."
+}
+
+--------------------------------------------------------------------------------
+3.6  POST /logout — Revoke Current Session
+--------------------------------------------------------------------------------
+Request Headers:
+  Authorization: Bearer <access_token>
+
+Request Body:
+{
+  "refresh_token": "<opaque>"    // revokes this specific session
+}
+
+Response 204 No Content
+
+--------------------------------------------------------------------------------
+3.7  POST /logout-all — Revoke All Sessions
+--------------------------------------------------------------------------------
+Request Headers:
+  Authorization: Bearer <access_token>
+
+Response 204 No Content
+
+--------------------------------------------------------------------------------
+3.8  POST /forgot-password — Request Password Reset
+--------------------------------------------------------------------------------
+Request Body:
+{
+  "email": "user@example.com"
+}
+
+Response 200 OK:
+{
+  "message": "If an account with that email exists, you will receive a reset link."
+}
+(Same message regardless of email existence — BR-002)
+
+--------------------------------------------------------------------------------
+3.9  POST /reset-password — Set New Password
+--------------------------------------------------------------------------------
+Request Body:
+{
+  "token": "reset_tok_xyz",      // from password reset email
+  "new_password": "NewSecure1!"
+}
+
+Response 200 OK:
+{
+  "message": "Password updated. All sessions have been invalidated."
+}
+
+Response 400 Bad Request:
+{
+  "error": "invalid_token",
+  "message": "Reset token is invalid or has expired."
+}
+
+Response 422 Unprocessable Entity:
+{
+  "error": "password_reuse",
+  "message": "New password cannot be the same as one of your last 5 passwords."
+}
+
+--------------------------------------------------------------------------------
+3.10  GET /me — Get Current User Profile
+--------------------------------------------------------------------------------
+Request Headers:
+  Authorization: Bearer <access_token>
+
+Response 200 OK:
+{
+  "id": "usr_abc123",
+  "email": "user@example.com",
+  "first_name": "Jane",
+  "last_name": "Doe",
+  "company_name": "Acme Corp",
+  "roles": ["DEVELOPER"],
+  "mfa_enabled": true,
+  "email_verified": true,
+  "created_at": "2024-02-01T09:00:00Z",
+  "last_login_at": "2024-02-20T11:45:00Z",
+  "active_sessions": 2
+}
+
+--------------------------------------------------------------------------------
+3.11  GET /sessions — List Active Sessions
+--------------------------------------------------------------------------------
+Request Headers:
+  Authorization: Bearer <access_token>
+
+Response 200 OK:
+{
+  "sessions": [
+    {
+      "id": "sess_001",
+      "device": "Chrome on macOS",
+      "ip_address": "203.0.113.10",
+      "location": "San Francisco, US",
+      "created_at": "2024-02-18T10:00:00Z",
+      "last_active_at": "2024-02-20T11:45:00Z",
+      "current": true
+    }
+  ]
+}
+
+--------------------------------------------------------------------------------
+3.12  DELETE /sessions/{session_id} — Revoke a Specific Session
+--------------------------------------------------------------------------------
+Request Headers:
+  Authorization: Bearer <access_token>
+
+Response 204 No Content
+
+================================================================================
+4. ERROR CODES
+================================================================================
+
+HTTP 400 — bad_request          : Malformed JSON or missing required fields.
+HTTP 401 — unauthorized         : Missing, invalid, or expired token.
+HTTP 403 — forbidden            : Authenticated but lacking required role/permission.
+HTTP 404 — not_found            : Resource not found.
+HTTP 409 — conflict             : Resource conflict (duplicate email, etc.).
+HTTP 422 — validation_error     : Input fails validation rules.
+HTTP 423 — account_locked       : Temporary lockout due to failed login attempts.
+HTTP 429 — rate_limited         : 20 auth requests per minute per IP.
+HTTP 500 — internal_error       : Unexpected server error.
+
+================================================================================
+5. RATE LIMITS
+================================================================================
+
+- POST /login: 20 attempts / minute per IP address.
+- POST /register: 5 registrations / hour per IP address.
+- POST /forgot-password: 3 requests / hour per IP address.
+- GET endpoints (authenticated): 300 requests / minute per user.
+
+================================================================================
+6. TOKEN SPECIFICATIONS
+================================================================================
+
+Access Token JWT Claims:
+{
+  "sub": "usr_abc123",        // user ID
+  "email": "user@example.com",
+  "roles": ["DEVELOPER"],
+  "iss": "auth.example.com",
+  "aud": "api.example.com",
+  "iat": 1708425600,
+  "exp": 1708429200,          // iat + 3600
+  "jti": "tok_unique_id"      // JWT ID for revocation
+}
+
+Signing Algorithm: RS256 (2048-bit RSA key pair)
+Public key published at: GET /.well-known/jwks.json

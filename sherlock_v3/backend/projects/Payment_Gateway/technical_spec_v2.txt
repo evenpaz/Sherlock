@@ -1,0 +1,291 @@
+PAYMENT GATEWAY API
+Technical Specification — Version 2.0
+Last Updated: 2024-03-05
+Author: Marcus Webb (Engineering Lead)
+Supersedes: technical_spec_v1.txt (2024-01-15) — added /refunds, webhook mgmt, idempotency
+
+================================================================================
+1. BASE URL & VERSIONING
+================================================================================
+
+Production:  https://api.payments.example.com/v1
+Staging:     https://api-staging.payments.example.com/v1
+All endpoints are prefixed with /v1. Breaking changes increment the major version.
+
+================================================================================
+2. AUTHENTICATION
+================================================================================
+
+Two-factor authentication is required on every request:
+
+Header 1 — API Key (identifies the merchant):
+  X-API-Key: pk_live_<merchant_api_key>
+
+Header 2 — Bearer Token (short-lived JWT, identifies the authenticated session):
+  Authorization: Bearer <jwt_token>
+
+JWT tokens are obtained via POST /auth/token (separate Auth Service, not in scope
+of this document). Token TTL: 1 hour. Refresh via POST /auth/refresh.
+
+All requests must be made over HTTPS. HTTP requests are rejected with 426.
+
+================================================================================
+3. IDEMPOTENCY
+================================================================================
+
+POST endpoints (payments, refunds) support an idempotency key to safely retry
+requests without duplicating transactions:
+
+  Idempotency-Key: <uuid_v4>  (optional header)
+
+If the same idempotency key is sent within 24 hours, the original response is
+returned without re-processing. Keys older than 24 hours are expired.
+
+================================================================================
+4. API ENDPOINTS
+================================================================================
+
+--------------------------------------------------------------------------------
+4.1  POST /payments — Create a Payment
+--------------------------------------------------------------------------------
+Description: Initiates a payment transaction. Runs fraud checks synchronously.
+             Returns immediately with the transaction result.
+
+Request Headers:
+  Content-Type: application/json
+  Authorization: Bearer <token>
+  X-API-Key: pk_live_<key>
+  Idempotency-Key: <uuid> (recommended)
+
+Request Body:
+{
+  "amount": 5000,                     // integer, amount in minor currency units (cents)
+  "currency": "USD",                  // ISO 4217 currency code
+  "payment_method": {
+    "type": "card",                   // "card" | "ach" (Phase 2)
+    "token": "tok_visa"               // Stripe payment token from frontend
+  },
+  "merchant_id": "merch_001",         // string, merchant identifier
+  "order_id": "order_abc123",         // string, merchant's order reference
+  "description": "Premium subscription",
+  "capture_immediately": true,        // boolean, default: true
+  "customer": {                       // optional, used for fraud scoring
+    "id": "cust_xyz",
+    "email": "user@example.com",
+    "ip_address": "203.0.113.42"
+  },
+  "metadata": {                       // optional key-value pairs, stored with payment
+    "product_id": "prod_premium",
+    "subscription_id": "sub_456"
+  },
+  "three_ds": {                       // optional, include if 3DS flow already completed
+    "authentication_id": "3ds_auth_789",
+    "eci": "05"
+  }
+}
+
+Response 201 Created:
+{
+  "id": "pay_9f8e7d6c5b4a",
+  "status": "succeeded",              // "succeeded" | "authorized" | "failed" | "declined"
+  "amount": 5000,
+  "amount_captured": 5000,
+  "currency": "USD",
+  "payment_method_type": "card",
+  "card_last4": "4242",
+  "card_brand": "visa",
+  "merchant_id": "merch_001",
+  "order_id": "order_abc123",
+  "description": "Premium subscription",
+  "created_at": "2024-03-05T10:30:00Z",
+  "captured_at": "2024-03-05T10:30:01Z",
+  "authorization_code": "AUTH_78901",
+  "fraud_score": 12,
+  "three_ds_used": false,
+  "metadata": { "product_id": "prod_premium" }
+}
+
+Response 402 Payment Required (card declined):
+{
+  "error": {
+    "code": "card_declined",
+    "message": "Your card was declined.",
+    "decline_code": "insufficient_funds",
+    "payment_id": "pay_failedxxx"
+  }
+}
+
+Response 422 Unprocessable Entity (validation error):
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Invalid request body.",
+    "fields": [{ "field": "amount", "issue": "Must be a positive integer." }]
+  }
+}
+
+--------------------------------------------------------------------------------
+4.2  GET /payments/{payment_id} — Retrieve a Payment
+--------------------------------------------------------------------------------
+Description: Returns full details of a payment by ID.
+
+Path Parameter:
+  payment_id — string, e.g. pay_9f8e7d6c5b4a
+
+Response 200 OK: (same schema as POST /payments 201 response)
+
+Response 404 Not Found:
+{
+  "error": { "code": "not_found", "message": "Payment 'pay_xxx' not found." }
+}
+
+--------------------------------------------------------------------------------
+4.3  POST /payments/{payment_id}/capture — Capture an Authorized Payment
+--------------------------------------------------------------------------------
+Description: Captures funds for a pre-authorized payment (capture_immediately=false).
+             Must be called within 7 days of authorization.
+
+Path Parameter:
+  payment_id — string
+
+Request Body:
+{
+  "amount": 5000   // optional; partial capture if less than authorized amount
+}
+
+Response 200 OK:
+{
+  "id": "pay_9f8e7d6c5b4a",
+  "status": "succeeded",
+  "amount_captured": 5000,
+  "captured_at": "2024-03-06T09:00:00Z"
+}
+
+Response 409 Conflict (already captured or expired):
+{
+  "error": { "code": "already_captured", "message": "Payment has already been captured." }
+}
+
+--------------------------------------------------------------------------------
+4.4  POST /payments/{payment_id}/void — Void an Authorized Payment
+--------------------------------------------------------------------------------
+Description: Voids a pre-authorized payment, releasing the hold on customer funds.
+             Only valid while status is "authorized".
+
+Response 200 OK:
+{
+  "id": "pay_9f8e7d6c5b4a",
+  "status": "voided",
+  "voided_at": "2024-03-06T10:00:00Z"
+}
+
+--------------------------------------------------------------------------------
+4.5  POST /refunds — Create a Refund
+--------------------------------------------------------------------------------
+Description: Initiates a full or partial refund on a previously captured payment.
+
+Request Body:
+{
+  "payment_id": "pay_9f8e7d6c5b4a",   // required
+  "amount": 2500,                      // optional; full refund if omitted
+  "reason": "customer_request",        // "customer_request" | "duplicate" | "fraudulent"
+  "metadata": {}
+}
+
+Response 201 Created:
+{
+  "id": "ref_abc123def456",
+  "payment_id": "pay_9f8e7d6c5b4a",
+  "amount": 2500,
+  "currency": "USD",
+  "status": "pending",                 // "pending" → "succeeded" | "failed"
+  "reason": "customer_request",
+  "created_at": "2024-03-07T11:00:00Z",
+  "estimated_arrival": "2024-03-12T00:00:00Z"
+}
+
+--------------------------------------------------------------------------------
+4.6  GET /refunds/{refund_id} — Retrieve a Refund
+--------------------------------------------------------------------------------
+Response 200 OK: (same schema as POST /refunds 201 response, updated status)
+
+--------------------------------------------------------------------------------
+4.7  POST /webhooks — Register a Webhook Endpoint
+--------------------------------------------------------------------------------
+Request Body:
+{
+  "url": "https://merchant.example.com/webhooks/payments",
+  "events": ["payment.succeeded", "refund.succeeded", "chargeback.created"],
+  "secret": "whsec_your_signing_secret"   // HMAC-SHA256 signing secret
+}
+
+Response 201 Created:
+{
+  "id": "wh_001",
+  "url": "https://merchant.example.com/webhooks/payments",
+  "events": ["payment.succeeded", "refund.succeeded", "chargeback.created"],
+  "active": true,
+  "created_at": "2024-03-05T08:00:00Z"
+}
+
+--------------------------------------------------------------------------------
+4.8  GET /settlements — List Settlement Reports
+--------------------------------------------------------------------------------
+Query Parameters:
+  from_date — ISO 8601 date (e.g., 2024-03-01)
+  to_date   — ISO 8601 date (e.g., 2024-03-31)
+  page      — integer, default 1
+  per_page  — integer, default 20, max 100
+
+Response 200 OK:
+{
+  "settlements": [
+    {
+      "id": "settle_20240306",
+      "date": "2024-03-06",
+      "gross_amount": 125000,
+      "fee_amount": 3750,
+      "net_amount": 121250,
+      "currency": "USD",
+      "transaction_count": 47,
+      "status": "completed"
+    }
+  ],
+  "pagination": { "total": 25, "page": 1, "per_page": 20 }
+}
+
+================================================================================
+5. ERROR CODES
+================================================================================
+
+HTTP 400 — bad_request        : Malformed JSON or missing required headers.
+HTTP 401 — unauthorized       : Missing or invalid authentication credentials.
+HTTP 402 — payment_required   : Card declined by issuer.
+HTTP 403 — forbidden          : Valid credentials but insufficient permissions.
+HTTP 404 — not_found          : Resource not found.
+HTTP 409 — conflict           : State conflict (already captured, already refunded).
+HTTP 413 — payload_too_large  : Request body exceeds 256 KB.
+HTTP 422 — validation_error   : Request body fails validation rules.
+HTTP 429 — rate_limited       : Exceeds 500 req/min per API key.
+HTTP 500 — internal_error     : Unexpected server error; safe to retry.
+HTTP 503 — service_unavailable: Downstream provider (Stripe) is unreachable.
+
+================================================================================
+6. RATE LIMITS
+================================================================================
+
+- 500 requests / minute per API key (across all endpoints).
+- Burst allowance: 50 requests in any 1-second window.
+- Rate limit headers returned on every response:
+    X-RateLimit-Limit: 500
+    X-RateLimit-Remaining: 492
+    X-RateLimit-Reset: 1709641260
+
+================================================================================
+7. DATA RETENTION
+================================================================================
+
+- Payment records: retained for 7 years (financial compliance).
+- Webhook delivery logs: retained for 90 days.
+- Fraud scores and rule decisions: retained for 2 years.
+- API access logs: retained for 1 year.
