@@ -1,0 +1,63 @@
+REFUND FLOW — Business Specification
+תהליך החזרים — מפרט עסקי
+Version: 1.3 | Last Updated: 2025-01-12
+
+================================================================================
+1. OVERVIEW / סקירה כללית
+================================================================================
+
+The refund flow covers the full lifecycle of a refund request: initiation,
+eligibility check, amount calculation, Stripe reversal, and customer notification.
+
+================================================================================
+2. REFUND ELIGIBILITY / זכאות להחזר
+================================================================================
+
+A payment is eligible for a refund if ALL of the following are true:
+  a. payments.status = "succeeded" or "captured".
+  b. The payment was created ≤ 180 calendar days ago.
+  c. Total refunded amount across all prior partial refunds < original amount.
+  d. The payment has not been charged-back (chargeback status != "open").
+
+================================================================================
+3. REFUND TYPES / סוגי החזרים
+================================================================================
+
+Full Refund (החזר מלא):
+  Refund amount = original captured amount.
+  Stripe settles within 5–10 business days.
+
+Partial Refund (החזר חלקי):
+  Refund amount < original captured amount.
+  Multiple partial refunds allowed until sum = original amount.
+  Each partial refund creates a new row in refund_requests.
+
+================================================================================
+4. BUSINESS FLOW / זרימה עסקית
+================================================================================
+
+Step 1 — Merchant or customer requests refund via dashboard or API.
+Step 2 — Platform calls calc_refund procedure:
+            - Validates eligibility (see §2).
+            - Calculates net refund amount (original - already refunded).
+            - Returns: eligible (bool), refund_amount, reason.
+Step 3 — If eligible: POST refund to Stripe.
+Step 4 — Insert row into refund_requests with status = "pending".
+Step 5 — Stripe confirms reversal → update refund_requests.status = "succeeded".
+Step 6 — Fire webhook: refund.succeeded to merchant endpoints.
+Step 7 — Send refund confirmation email to customer.
+
+================================================================================
+5. BUSINESS RULES / כללים עסקיים
+================================================================================
+
+BR-R-001: Refunds can only be initiated within 180 days of the original payment.
+BR-R-002: Total refunded amount CANNOT exceed the original captured amount.
+BR-R-003: A payment in "declined" or "blocked" status cannot be refunded.
+BR-R-004: Chargebacks (disputes) are handled separately — not through this flow.
+BR-R-005: Refund reason must be one of: customer_request, duplicate, fraudulent.
+BR-R-006: Finance team must be notified for any refund > ₪10,000.
+
+================================================================================
+NOTE: Postman collection is pending — will be added by Ido Bar-Lev in Sprint 12.
+================================================================================

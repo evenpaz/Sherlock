@@ -1,0 +1,63 @@
+REFUND API — Technical Specification
+Version: 1.1
+
+================================================================================
+1. ENDPOINTS
+================================================================================
+
+────────────────────────────────────────────────────────────────────────────────
+POST /refunds
+────────────────────────────────────────────────────────────────────────────────
+Creates a refund request for a completed payment.
+
+Request:
+{
+  "payment_id": "pay_abc123",
+  "amount":     2500,          // optional — omit for full refund
+  "reason":     "customer_request"  // customer_request | duplicate | fraudulent
+}
+
+Response 201:
+{
+  "refund_id":         "ref_xyz456",
+  "payment_id":        "pay_abc123",
+  "amount":            2500,
+  "currency":          "ILS",
+  "status":            "pending",
+  "reason":            "customer_request",
+  "created_at":        "2025-01-12T14:00:00Z",
+  "estimated_arrival": "2025-01-22T00:00:00Z"
+}
+
+Response 422 (ineligible):
+{
+  "error":   "refund_ineligible",
+  "reason":  "Payment older than 180 days"
+}
+
+────────────────────────────────────────────────────────────────────────────────
+GET /refunds/{refund_id}
+────────────────────────────────────────────────────────────────────────────────
+Returns current refund status.
+
+Response 200:
+{
+  "refund_id":      "ref_xyz456",
+  "payment_id":     "pay_abc123",
+  "amount":         2500,
+  "currency":       "ILS",
+  "status":         "succeeded",
+  "reason":         "customer_request",
+  "created_at":     "2025-01-12T14:00:00Z",
+  "processed_at":   "2025-01-13T08:30:00Z"
+}
+
+────────────────────────────────────────────────────────────────────────────────
+GET /refunds?payment_id={payment_id}
+────────────────────────────────────────────────────────────────────────────────
+Lists all refunds for a given payment_id.
+
+================================================================================
+2. STATUS LIFECYCLE
+================================================================================
+pending → succeeded | failed

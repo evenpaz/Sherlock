@@ -1,0 +1,92 @@
+CHECKOUT FLOW — Business Specification
+תהליך תשלום — מפרט עסקי
+Version: 2.1 | Last Updated: 2025-01-10
+
+================================================================================
+1. OVERVIEW / סקירה כללית
+================================================================================
+
+The checkout flow handles end-to-end payment processing from cart confirmation
+through to settlement notification. It integrates with Stripe as the primary
+payment provider.
+
+תהליך התשלום מכסה את כל שלבי העסקה — מאישור סל הקניות ועד להתראת ההסדר.
+הממשק עם ספק התשלומים (Stripe) מתבצע דרך שכבת הבקשה של השירות.
+
+================================================================================
+2. STAKEHOLDERS / בעלי עניין
+================================================================================
+- Product Owner: Maya Cohen
+- Engineering Lead: Ido Bar-Lev
+- Payment Operations: Finance Team
+- Compliance: Legal & Security
+
+================================================================================
+3. BUSINESS FLOW / זרימה עסקית
+================================================================================
+
+Step 1 — Cart Confirmation (אישור סל)
+  The customer reviews their basket and selects a payment method.
+  Accepted methods (Phase 1): credit card, debit card.
+  Accepted currencies: ILS, USD, EUR.
+
+Step 2 — Tokenisation (טוקניזציה)
+  Raw card data NEVER touches the platform servers.
+  The frontend uses Stripe.js / Elements to tokenise the card,
+  returning a one-time token (e.g. tok_visa) to the backend.
+
+Step 3 — Pre-Payment Validation (אימות לפני תשלום)
+  Before authorisation the platform checks:
+    a. User account is active (is_active = true in users table).
+    b. Amount does not exceed per-transaction limit (₪50,000 / $15,000).
+    c. No more than 5 failed payment attempts by this user in the last 10 minutes.
+    d. Currency is in the supported list.
+
+  If any check fails → return 402 with reason code. Do NOT proceed to Stripe.
+
+Step 4 — Fraud Scoring (ניקוד הונאה)
+  Call validate_payment stored procedure with user_id, amount, currency.
+  The procedure returns a fraud_score (0–100).
+  Score < 30: auto-approve.
+  Score 30–69: flag for manual review (async — transaction still proceeds).
+  Score ≥ 70: block. Return 402 FRAUD_BLOCKED. Log to payments table.
+
+Step 5 — Stripe Authorisation (הרשאת Stripe)
+  POST the tokenised card + amount to Stripe.
+  Stripe returns: authorization_code OR decline_code.
+  On decline → update payments.status = "declined", return 402.
+
+Step 6 — Capture (לכידה)
+  Default: capture_immediately = true → funds charged at step 5.
+  For two-step: capture_immediately = false → hold authorised, capture later
+  (within 7 calendar days maximum).
+
+Step 7 — Webhook Notification (התראת Webhook)
+  On successful charge fire: payment.succeeded event to all registered endpoints.
+  Payload is signed with HMAC-SHA256 using the merchant's webhook secret.
+  Retry policy: 5 attempts, exponential backoff (1s, 2s, 4s, 8s, 16s).
+
+Step 8 — Receipt (קבלה)
+  Send email receipt to customer's registered address.
+  Receipt includes: amount, currency, last-4 card digits, timestamp, reference ID.
+
+================================================================================
+4. BUSINESS RULES / כללים עסקיים
+================================================================================
+
+BR-001: Raw card data must NEVER be stored or logged by the platform.
+BR-002: A transaction declined due to fraud must return a generic error message
+        to the customer — the fraud reason must not be disclosed.
+BR-003: The per-transaction limit is ₪50,000 for ILS and $15,000 for USD/EUR.
+BR-004: Failed attempts are counted per user_id, not per IP (anti-evasion).
+BR-005: capture_immediately defaults to true for consumer checkouts.
+BR-006: Webhooks that cannot be delivered after 5 retries are marked as failed
+        and logged for manual review by the Payment Operations team.
+BR-007: All transactions must be stored in the payments table regardless of outcome.
+
+================================================================================
+5. OUT OF SCOPE / מחוץ לתחום
+================================================================================
+- Subscription / recurring billing (Phase 2)
+- Apple Pay / Google Pay (Phase 2)
+- Multi-currency settlement (Phase 3)

@@ -1,6 +1,9 @@
+import csv
+import io
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -9,7 +12,14 @@ from pydantic import BaseModel
 
 from utils.ai_agent import call_claude
 from utils.file_reader import read_file
-from utils.project_manager import build_file_context, get_project
+from utils.project_manager import (
+    PROCEDURES_DIR,
+    PROJECTS_DIR,
+    TABLES_DIR,
+    _read_json,
+    build_file_context,
+    get_mini_project,
+)
 
 router = APIRouter(tags=["Features"])
 
@@ -17,13 +27,14 @@ _BACKEND_DIR = Path(__file__).parent.parent
 _BUILDER_JS  = _BACKEND_DIR / "presentation_builder" / "builder.js"
 
 
-class ProjectRequest(BaseModel):
-    project_id: str
+class ContextRequest(BaseModel):
+    context_id: str              # "Payment_System/checkout"
+    context_type: str = "mini_project"
 
 
 class PresentationRequest(BaseModel):
-    project_id: str
-    style: str = "technical"   # "technical" | "styled"
+    context_id:   str            # "Payment_System/checkout"
+    style:        str = "technical"
 
 
 # ---------------------------------------------------------------------------
@@ -87,39 +98,89 @@ def _parse_postman_collection(collection: dict) -> list[dict]:
 
     if "item" in collection:
         _walk(collection["item"])
-
     return endpoints
 
 
 @router.post("/features/swagger")
-def get_swagger_view(request: ProjectRequest):
-    project = get_project(request.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail=f"Project '{request.project_id}' not found.")
+def get_swagger_view(request: ContextRequest):
+    if "/" not in request.context_id:
+        raise HTTPException(status_code=422, detail="context_id must be 'project/mini_project'.")
+    proj_id, mini_id = request.context_id.split("/", 1)
+    mp = get_mini_project(proj_id, mini_id)
+    if not mp:
+        raise HTTPException(status_code=404, detail=f"Mini-project '{request.context_id}' not found.")
 
-    api_file = next((f for f in project["files"] if f["type"] == "api_collection"), None)
-    if not api_file:
+    mini_path = PROJECTS_DIR / proj_id / mini_id
+    postman_file = next(
+        (f for f in mini_path.iterdir() if f.is_file() and "postman" in f.name.lower()),
+        None,
+    )
+    if not postman_file:
         raise HTTPException(
             status_code=404,
-            detail="לא נמצא אוסף API בפרויקט זה. העלה קובץ Postman JSON כדי להשתמש בפיצ'ר זה.",
+            detail="לא נמצא קובץ Postman בתיקיית המיני-פרויקט.",
         )
 
-    raw = read_file(api_file["path"])
     try:
-        collection = json.loads(raw)
+        collection = json.loads(read_file(str(postman_file)))
     except json.JSONDecodeError:
-        raise HTTPException(status_code=422, detail="קובץ ה-JSON של אוסף ה-API אינו תקין.")
+        raise HTTPException(status_code=422, detail="קובץ ה-JSON של Postman אינו תקין.")
 
     endpoints = _parse_postman_collection(collection)
     return {
-        "project_id": request.project_id,
-        "collection_name": (collection.get("info") or {}).get("name", request.project_id),
+        "context_id": request.context_id,
+        "collection_name": (collection.get("info") or {}).get("name", mini_id),
         "endpoints": endpoints,
     }
 
 
 # ---------------------------------------------------------------------------
-# Presentation  (Node.js pptxgenjs builder)
+# Test cases
+# ---------------------------------------------------------------------------
+
+_TC_SYSTEM = "אתה מהנדס QA בכיר. צור תרחישי בדיקה ממסמכי מפרט. החזר JSON array תקין בלבד."
+
+
+@router.post("/features/test-cases")
+def generate_test_cases(request: ContextRequest):
+    if "/" not in request.context_id:
+        raise HTTPException(status_code=422, detail="context_id must be 'project/mini_project'.")
+    proj_id, mini_id = request.context_id.split("/", 1)
+    mp = get_mini_project(proj_id, mini_id)
+    if not mp:
+        raise HTTPException(status_code=404, detail=f"Mini-project '{request.context_id}' not found.")
+
+    file_context, completeness_report = build_file_context("mini_project", request.context_id)
+
+    prompt = f"""בצע תרחישי בדיקה מקיפים מתיעוד הפרויקט הבא.
+החזר JSON array תקין בלבד (ללא markdown) במבנה:
+[{{"id":"TC-001","scenario":"...","input":"...","expectedOutput":"...","priority":"גבוהה"}}]
+ערכי עדיפות: "גבוהה", "בינונית", "נמוכה".
+צור לפחות 12 תרחישים. כתוב בעברית.
+
+תיעוד:
+{file_context}
+
+{completeness_report}"""
+
+    raw = call_claude(_TC_SYSTEM, prompt)
+    try:
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.split("```")[1]
+            if cleaned.startswith("json"):
+                cleaned = cleaned[4:]
+        test_cases = json.loads(cleaned.strip())
+        if not isinstance(test_cases, list):
+            raise ValueError("Expected JSON array")
+    except (json.JSONDecodeError, ValueError) as e:
+        raise HTTPException(status_code=500, detail=f"שגיאה בפענוח תרחישי הבדיקה: {e}")
+
+    return {"context_id": request.context_id, "test_cases": test_cases}
+
+
+# ---------------------------------------------------------------------------
+# Presentation (Node.js pptxgenjs builder)
 # ---------------------------------------------------------------------------
 
 _EXTRACTION_SYSTEM = """\
@@ -168,24 +229,25 @@ def generate_presentation(request: PresentationRequest, background_tasks: Backgr
     if not _BUILDER_JS.exists():
         raise HTTPException(
             status_code=500,
-            detail=f"Node.js builder not found at {_BUILDER_JS}. Run: cd presentation_builder && npm install",
+            detail=f"Node.js builder not found at {_BUILDER_JS}.",
         )
+    if "/" not in request.context_id:
+        raise HTTPException(status_code=422, detail="context_id must be 'project/mini_project'.")
 
-    project = get_project(request.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail=f"Project '{request.project_id}' not found.")
+    proj_id, mini_id = request.context_id.split("/", 1)
+    mp = get_mini_project(proj_id, mini_id)
+    if not mp:
+        raise HTTPException(status_code=404, detail=f"Mini-project '{request.context_id}' not found.")
 
-    file_context, _ = build_file_context(request.project_id)
+    file_context, _ = build_file_context("mini_project", request.context_id)
 
-    # 1. Ask Claude to extract structured JSON — temperature=0 for deterministic extraction
     user_message = (
-        f"Extract structured data from these project files and return JSON only.\n\n"
-        f"Project name: {request.project_id}\n\n"
+        f"Extract structured presentation data from these project files and return JSON only.\n\n"
+        f"Mini-project: {request.context_id}\n\n"
         f"FILES:\n{file_context}"
     )
     raw_response = call_claude(_EXTRACTION_SYSTEM, user_message, temperature=0)
 
-    # 2. Strip any accidental markdown fences and parse
     try:
         cleaned = raw_response.strip()
         if cleaned.startswith("```"):
@@ -196,7 +258,6 @@ def generate_presentation(request: PresentationRequest, background_tasks: Backgr
     except (json.JSONDecodeError, IndexError) as exc:
         raise HTTPException(status_code=500, detail=f"Claude JSON parse error: {exc}")
 
-    # 3. Run Node.js builder via subprocess
     payload = json.dumps({"content": content_data, "style": request.style}, ensure_ascii=False)
 
     result = subprocess.run(
@@ -215,64 +276,157 @@ def generate_presentation(request: PresentationRequest, background_tasks: Backgr
         )
 
     output_path = result.stdout.strip()
-
     if not output_path or not os.path.exists(output_path):
-        detail = f"Builder produced no output file. stderr: {result.stderr[:300]}"
-        raise HTTPException(status_code=500, detail=detail)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Builder produced no output file. stderr: {result.stderr[:300]}",
+        )
 
     background_tasks.add_task(_cleanup, output_path)
-
+    safe_name = request.context_id.replace("/", "_")
     return FileResponse(
         output_path,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        filename=f"sherlock_{request.project_id}_{request.style}.pptx",
+        filename=f"sherlock_{safe_name}_{request.style}.pptx",
     )
 
 
 # ---------------------------------------------------------------------------
-# Test cases
+# Export: Tables → Excel
 # ---------------------------------------------------------------------------
 
-@router.post("/features/test-cases")
-def generate_test_cases(request: ProjectRequest):
-    project = get_project(request.project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail=f"Project '{request.project_id}' not found.")
-
-    file_context, completeness_report = build_file_context(request.project_id)
-
-    prompt = f"""בצע תרחישי בדיקה מקיפים מתיעוד הפרויקט הבא.
-החזר JSON array תקין בלבד (ללא markdown) במבנה:
-[
-  {{
-    "id": "TC-001",
-    "scenario": "תיאור התרחיש",
-    "input": "נתוני קלט או פעולת משתמש",
-    "expectedOutput": "תוצאה צפויה",
-    "priority": "גבוהה"
-  }}
-]
-ערכי עדיפות: "גבוהה", "בינונית", "נמוכה".
-צור לפחות 12 תרחישים: מסלולים מוצלחים, גבולות, שגיאות, אימות, ואבטחה. כתוב בעברית.
-
-תיעוד הפרויקט:
-{file_context}
-
-{completeness_report}"""
-
-    system = "אתה מהנדס QA בכיר. צור תרחישי בדיקה ממסמכי מפרט. החזר JSON array תקין בלבד."
-    raw = call_claude(system, prompt)
-
+@router.post("/features/export-tables")
+def export_tables(background_tasks: BackgroundTasks):
     try:
-        cleaned = raw.strip()
-        if cleaned.startswith("```"):
-            cleaned = cleaned.split("```")[1]
-            if cleaned.startswith("json"):
-                cleaned = cleaned[4:]
-        test_cases = json.loads(cleaned.strip())
-        if not isinstance(test_cases, list):
-            raise ValueError("Expected JSON array")
-    except (json.JSONDecodeError, ValueError) as e:
-        raise HTTPException(status_code=500, detail=f"שגיאה בפענוח תרחישי הבדיקה: {e}")
+        import openpyxl
+        from openpyxl.styles import Font, PatternFill, Alignment
+    except ImportError:
+        raise HTTPException(status_code=500, detail="openpyxl is not installed.")
 
-    return {"project_id": request.project_id, "test_cases": test_cases}
+    tables_cfg = _read_json(TABLES_DIR / "config.json").get("tables", {})
+
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)                          # remove default sheet
+
+    HEADER_FILL  = PatternFill("solid", fgColor="21262D")
+    HEADER_FONT  = Font(bold=True, color="7C6AF7")
+    CENTER       = Alignment(horizontal="center")
+
+    def _style_header(row):
+        for cell in row:
+            cell.fill = HEADER_FILL
+            cell.font = HEADER_FONT
+            cell.alignment = CENTER
+
+    # ── Summary sheet ──
+    ws_sum = wb.create_sheet("סיכום")
+    ws_sum.append(["שם טבלה", "תיאור", "עמודות", "בשימוש ב"])
+    _style_header(ws_sum[1])
+    for tname, tdata in tables_cfg.items():
+        ws_sum.append([
+            tname,
+            tdata.get("description", ""),
+            ", ".join(tdata.get("columns", [])),
+            ", ".join(tdata.get("used_by", [])),
+        ])
+    ws_sum.column_dimensions["A"].width = 22
+    ws_sum.column_dimensions["B"].width = 40
+    ws_sum.column_dimensions["C"].width = 50
+    ws_sum.column_dimensions["D"].width = 35
+
+    # ── One sheet per table (read CSV for full column data) ──
+    for tname, tdata in tables_cfg.items():
+        sheet_name = tname[:31]
+        ws = wb.create_sheet(sheet_name)
+
+        # Try to read the CSV file
+        csv_rows: list[list[str]] = []
+        for ext in (".csv", ".xlsx"):
+            tpath = TABLES_DIR / (tname + ext)
+            if tpath.exists() and ext == ".csv":
+                content = tpath.read_text(encoding="utf-8", errors="replace")
+                reader = csv.reader(io.StringIO(content))
+                csv_rows = list(reader)
+                break
+
+        if csv_rows:
+            for i, row in enumerate(csv_rows):
+                ws.append(row)
+                if i == 0:
+                    _style_header(ws[1])
+        else:
+            ws.append(["עמודה"])
+            _style_header(ws[1])
+            for col in tdata.get("columns", []):
+                ws.append([col])
+
+        for col_letter in ["A", "B", "C", "D", "E"]:
+            ws.column_dimensions[col_letter].width = 28
+
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+    wb.save(tmp.name)
+    tmp.close()
+    background_tasks.add_task(_cleanup, tmp.name)
+    return FileResponse(
+        tmp.name,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename="sherlock_tables.xlsx",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Export: Procedures → Word
+# ---------------------------------------------------------------------------
+
+@router.post("/features/export-procedures")
+def export_procedures(background_tasks: BackgroundTasks):
+    try:
+        from docx import Document
+        from docx.shared import Pt, RGBColor
+    except ImportError:
+        raise HTTPException(status_code=500, detail="python-docx is not installed.")
+
+    procs_cfg = _read_json(PROCEDURES_DIR / "config.json").get("procedures", {})
+
+    doc = Document()
+
+    # Title
+    title = doc.add_heading("מסמך פרוצדורות — Sherlock v3", level=0)
+    title.alignment = 1  # center
+
+    for pname, pdata in procs_cfg.items():
+        doc.add_heading(pname, level=1)
+
+        desc = pdata.get("description", "")
+        if desc:
+            doc.add_paragraph(desc)
+
+        # Metadata table
+        tbl = doc.add_table(rows=2, cols=2)
+        tbl.style = "Table Grid"
+        tbl.rows[0].cells[0].text = "טבלאות קשורות"
+        tbl.rows[0].cells[1].text = "בשימוש ב"
+        tbl.rows[1].cells[0].text = ", ".join(pdata.get("related_tables", [])) or "—"
+        tbl.rows[1].cells[1].text = ", ".join(pdata.get("used_by", [])) or "—"
+        doc.add_paragraph()
+
+        # SQL content
+        ppath = PROCEDURES_DIR / f"{pname}.sql"
+        if ppath.exists():
+            sql = ppath.read_text(encoding="utf-8")
+            p = doc.add_paragraph()
+            run = p.add_run(sql)
+            run.font.name = "Courier New"
+            run.font.size = Pt(9)
+
+        doc.add_paragraph()
+
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".docx")
+    doc.save(tmp.name)
+    tmp.close()
+    background_tasks.add_task(_cleanup, tmp.name)
+    return FileResponse(
+        tmp.name,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename="sherlock_procedures.docx",
+    )

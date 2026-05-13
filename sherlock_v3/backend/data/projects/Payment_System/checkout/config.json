@@ -1,0 +1,8 @@
+{
+  "name": "checkout",
+  "description": "End-to-end checkout and payment processing flow",
+  "missing_info": false,
+  "files": ["business_spec.txt", "technical_spec.txt", "postman.json"],
+  "depends_on_tables": ["payments", "users"],
+  "depends_on_procedures": ["validate_payment"]
+}

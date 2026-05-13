@@ -1,0 +1,8 @@
+{
+  "name": "login",
+  "description": null,
+  "missing_info": true,
+  "files": ["business_spec.txt"],
+  "depends_on_tables": ["users", "sessions"],
+  "depends_on_procedures": []
+}

@@ -1,0 +1,11 @@
+column_name,data_type,nullable,default,description
+id,BIGINT UNSIGNED,NO,AUTO_INCREMENT,Primary key — unique user identifier
+email,VARCHAR(320),NO,,User email address — unique index
+password_hash,VARCHAR(60),NO,,bcrypt hash of the password (cost factor 12)
+created_at,DATETIME,NO,CURRENT_TIMESTAMP,Account creation timestamp
+last_login,DATETIME,YES,,Timestamp of most recent successful login
+is_active,TINYINT(1),NO,1,0=suspended or deleted account; 1=active
+failed_login_count,TINYINT UNSIGNED,NO,0,Consecutive failed login attempts (reset on success)
+locked_until,DATETIME,YES,,Account lockout expiry (NULL if not locked)
+mfa_enabled,TINYINT(1),NO,0,1=MFA enrolled; 0=password-only
+mfa_secret,VARCHAR(64),YES,,TOTP secret (encrypted at rest)

@@ -1,0 +1,11 @@
+column_name,data_type,nullable,default,description
+id,BIGINT UNSIGNED,NO,AUTO_INCREMENT,Primary key
+payment_id,BIGINT UNSIGNED,NO,,Foreign key → payments.id
+user_id,BIGINT UNSIGNED,NO,,Foreign key → users.id (requesting user)
+amount,INT UNSIGNED,NO,,Refund amount in minor currency units
+reason,ENUM,NO,,customer_request | duplicate | fraudulent
+status,ENUM,NO,pending,Refund status: pending | succeeded | failed
+provider_ref,VARCHAR(255),YES,,Stripe refund ID (re_xxx)
+created_at,DATETIME,NO,CURRENT_TIMESTAMP,Refund request timestamp
+processed_at,DATETIME,YES,,Timestamp when Stripe confirmed reversal
+initiated_by,ENUM,NO,customer,Who initiated: customer | merchant | system

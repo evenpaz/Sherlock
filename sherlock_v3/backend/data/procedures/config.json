@@ -1,0 +1,14 @@
+{
+  "procedures": {
+    "validate_payment": {
+      "description": "Validates a payment request: checks user status, amount limits, currency support, and fraud rules before authorisation",
+      "related_tables": ["payments", "users"],
+      "used_by": ["Payment_System/checkout"]
+    },
+    "calc_refund": {
+      "description": "Calculates the eligible refund amount for a given payment, applying business rules (180-day window, partial capture, fees)",
+      "related_tables": ["payments", "refund_requests"],
+      "used_by": ["Payment_System/refunds"]
+    }
+  }
+}

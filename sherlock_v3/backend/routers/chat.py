@@ -6,45 +6,78 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from utils.ai_agent import stream_chat_response
-from utils.project_manager import build_all_projects_context, build_file_context, get_project
+from utils.project_manager import (
+    PROJECTS_DIR,
+    get_mini_project,
+    get_structured_context,
+)
 
 router = APIRouter(tags=["Chat"])
 
 
 class ChatRequest(BaseModel):
-    project_id: str | None = None   # None → global mode (search across all projects)
-    message: str
+    # context_id examples:
+    #   "Payment_System/checkout" → mini_project
+    #   "Payment_System"          → project
+    #   "tables"                  → tables
+    #   "procedures"              → procedures
+    #   null                      → global mode
+    context_id:           str | None = None
+    message:              str
     conversation_history: list[dict[str, Any]] = []
+
+
+def _resolve(context_id: str | None) -> tuple[str, str, dict, str]:
+    """Returns (context_type, context_id, context_data, completeness_report)."""
+
+    if not context_id:
+        return "global", "", get_structured_context("global", ""), ""
+
+    if context_id == "tables":
+        return "tables", "tables", get_structured_context("tables", ""), ""
+
+    if context_id == "procedures":
+        return "procedures", "procedures", get_structured_context("procedures", ""), ""
+
+    if "/" in context_id:
+        proj_id, mini_id = context_id.split("/", 1)
+        mp = get_mini_project(proj_id, mini_id)
+        if not mp:
+            raise HTTPException(status_code=404, detail=f"Mini-project '{context_id}' not found.")
+        ctx = get_structured_context("mini_project", context_id)
+        status  = ctx.get("status", "unknown")
+        missing = ctx.get("missing", [])
+        report  = (
+            "Status: COMPLETE"
+            if status == "complete"
+            else f"Status: INCOMPLETE. Missing: {', '.join(missing)}"
+        )
+        return "mini_project", context_id, ctx, report
+
+    # project
+    if not (PROJECTS_DIR / context_id).is_dir():
+        raise HTTPException(status_code=404, detail=f"Project '{context_id}' not found.")
+    return "project", context_id, get_structured_context("project", context_id), ""
 
 
 @router.post("/chat/stream")
 async def chat_stream(request: ChatRequest):
-    global_mode = not request.project_id
-
-    if global_mode:
-        file_context, completeness_report = build_all_projects_context()
-        project_name = "כל הפרויקטים"
-    else:
-        project = get_project(request.project_id)
-        if not project:
-            raise HTTPException(status_code=404, detail=f"Project '{request.project_id}' not found.")
-        file_context, completeness_report = build_file_context(request.project_id)
-        project_name = project["name"]
+    context_type, context_id, context_data, completeness_report = _resolve(request.context_id)
 
     async def event_generator():
         try:
             async for chunk in stream_chat_response(
-                project_name=project_name,
-                file_context=file_context,
+                context_type=context_type,
+                context_data=context_data,
                 completeness_report=completeness_report,
                 message=request.message,
                 conversation_history=request.conversation_history,
-                global_mode=global_mode,
+                context_id=context_id,
             ):
                 yield f"data: {json.dumps({'type': 'text', 'content': chunk})}\n\n"
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
-        except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'content': str(exc)})}\n\n"
 
     return StreamingResponse(
         event_generator(),

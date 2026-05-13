@@ -1,0 +1,29 @@
+LOGIN FLOW — Business Specification
+תהליך כניסה — מפרט עסקי
+Version: 0.9 DRAFT — MISSING INFO
+
+NOTE: This specification is incomplete.
+      Missing: description of the mini-project scope, technical spec, Postman collection.
+      Owner: Noa Shapira — pending review.
+
+================================================================================
+1. KNOWN REQUIREMENTS (DRAFT)
+================================================================================
+
+Authentication method: Email + password with optional MFA.
+Session management: JWT access token (1h) + refresh token (30d).
+Account lockout: 5 failed attempts → 30-minute lock.
+MFA options: TOTP (Google Authenticator), SMS OTP.
+
+================================================================================
+2. TABLES USED
+================================================================================
+- users: stores credentials (bcrypt hashed passwords)
+- sessions: stores active refresh tokens with device binding
+
+================================================================================
+3. OPEN QUESTIONS (to be resolved)
+================================================================================
+- Should we support OAuth2 social login (Google/Microsoft) in Phase 1?
+- What is the session invalidation strategy on password change?
+- Is cross-device session visibility required for the MVP?

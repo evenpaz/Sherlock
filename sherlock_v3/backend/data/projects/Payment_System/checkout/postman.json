@@ -1,0 +1,117 @@
+{
+  "info": {
+    "_postman_id": "c1d2e3f4-a5b6-7890-cdef-012345678901",
+    "name": "Payment System — Checkout API",
+    "description": "Postman collection for the checkout flow (initiate, confirm, capture).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url",  "value": "https://api-staging.payments.example.com/v1" },
+    { "key": "api_key",   "value": "pk_test_key_here" },
+    { "key": "jwt_token", "value": "" },
+    { "key": "payment_id","value": "" }
+  ],
+  "item": [
+    {
+      "name": "Checkout",
+      "item": [
+        {
+          "name": "Initiate Checkout Session",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "X-API-Key",     "value": "{{api_key}}" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"usr_abc123\",\n  \"amount\": 4999,\n  \"currency\": \"ILS\",\n  \"order_id\": \"ord_xyz789\",\n  \"capture_immediately\": true\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/checkout/initiate",
+              "host": ["{{base_url}}"],
+              "path": ["checkout", "initiate"]
+            }
+          },
+          "response": [
+            {
+              "name": "201 Session Created",
+              "status": "Created",
+              "code": 201,
+              "body": "{\n  \"session_id\": \"sess_abc123\",\n  \"stripe_public_key\": \"pk_live_xxx\",\n  \"expires_at\": \"2025-01-10T12:30:00Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Confirm Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "X-API-Key",     "value": "{{api_key}}" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"sess_abc123\",\n  \"stripe_token\": \"tok_visa\",\n  \"capture_immediately\": true\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/checkout/confirm",
+              "host": ["{{base_url}}"],
+              "path": ["checkout", "confirm"]
+            }
+          },
+          "response": [
+            {
+              "name": "201 Payment Succeeded",
+              "status": "Created",
+              "code": 201,
+              "body": "{\n  \"payment_id\": \"pay_abc123\",\n  \"status\": \"succeeded\",\n  \"amount\": 4999,\n  \"currency\": \"ILS\",\n  \"card_last4\": \"4242\",\n  \"card_brand\": \"visa\",\n  \"fraud_score\": 18,\n  \"created_at\": \"2025-01-10T12:00:01Z\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get Payment",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "X-API-Key",     "value": "{{api_key}}" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/checkout/payments/{{payment_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["checkout", "payments", "{{payment_id}}"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Capture Pre-Authorised Payment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "X-API-Key",     "value": "{{api_key}}" },
+              { "key": "Authorization", "value": "Bearer {{jwt_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 4999\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{base_url}}/checkout/payments/{{payment_id}}/capture",
+              "host": ["{{base_url}}"],
+              "path": ["checkout", "payments", "{{payment_id}}", "capture"]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

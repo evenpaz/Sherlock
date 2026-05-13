@@ -1,0 +1,8 @@
+{
+  "name": "refunds",
+  "description": "Refund and chargeback management flow",
+  "missing_info": false,
+  "files": ["business_spec.txt", "technical_spec.txt"],
+  "depends_on_tables": ["payments", "refund_requests"],
+  "depends_on_procedures": ["calc_refund"]
+}

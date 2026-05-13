@@ -1,0 +1,12 @@
+{
+  "project_name": "User Auth",
+  "created_at": "2025-02-01T10:00:00",
+  "mini_projects": {
+    "login": {
+      "description": null,
+      "missing_info": true,
+      "depends_on_tables": ["users", "sessions"],
+      "depends_on_procedures": []
+    }
+  }
+}

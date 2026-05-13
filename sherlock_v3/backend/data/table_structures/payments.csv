@@ -1,0 +1,14 @@
+column_name,data_type,nullable,default,description
+id,BIGINT UNSIGNED,NO,AUTO_INCREMENT,Primary key — unique payment identifier
+user_id,BIGINT UNSIGNED,NO,,Foreign key → users.id
+amount,INT UNSIGNED,NO,,Amount in minor currency units (agorot / cents)
+currency,CHAR(3),NO,,ISO 4217 currency code (ILS / USD / EUR)
+status,ENUM,NO,pending,Payment lifecycle status: pending | succeeded | declined | blocked | captured | voided
+created_at,DATETIME,NO,CURRENT_TIMESTAMP,Timestamp of payment attempt
+updated_at,DATETIME,YES,,Timestamp of last status change
+provider_ref,VARCHAR(255),YES,,Stripe charge ID (ch_xxx) after successful authorisation
+fraud_score,TINYINT UNSIGNED,YES,,Fraud score 0–100 returned by validate_payment procedure
+capture_immediately,TINYINT(1),NO,1,1=instant capture; 0=two-step authorise-then-capture
+authorized_at,DATETIME,YES,,Timestamp of Stripe authorisation (two-step flow)
+captured_at,DATETIME,YES,,Timestamp of capture
+order_id,VARCHAR(255),YES,,Merchant order reference

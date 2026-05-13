@@ -1,79 +1,107 @@
 import { useState, useCallback } from 'react'
-import { getSwaggerData, generateTestCases } from '../api/client.js'
+import { getSwaggerData, generateTestCases, exportTables, exportProcedures } from '../api/client.js'
 
-const SUMMARIZE_PROMPT =
-  'תן לי סיכום מקיף של הפרויקט הזה: הקשר עסקי ומטרות, ארכיטקטורה טכנית, נקודות קצה API עיקריות, ותיעוד חסר אם קיים.'
+const SUMMARIZE_PROMPTS = {
+  mini_project: 'תן לי סיכום מקיף של המיני-פרויקט: הקשר עסקי, זרימת התהליך, נקודות קצה API, ותלויות.',
+  project:      'תן לי סיכום של הפרויקט: מיני-פרויקטים, תלויות, וסטטוס שלמות.',
+  tables:       'תן לי סיכום של כל הטבלאות: שמות, תיאורים, מספר עמודות, ולאיזה פרויקטים הן שייכות.',
+  procedures:   'תן לי סיכום של כל הפרוצדורות: שמות, מה הן עושות, והטבלאות שהן משתמשות.',
+}
+
+function triggerDownload(blob, filename, mime) {
+  const url = URL.createObjectURL(new Blob([blob], { type: mime }))
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename })
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
 
 export default function useFeatures(chat) {
   const [loadingAction, setLoadingAction] = useState(null)
 
   const handleAction = useCallback(
-    async (action, project, ...args) => {
-      if (!project && action !== 'summarize') return
+    async (action, contextId, contextType, ...rest) => {
+      const isExport = action === 'export-excel' || action === 'export-word'
 
-      const triggerLabels = {
-        summarize:    '📋 סכם את הפרויקט',
-        swagger:      '🔗 הצג מבנה API',
-        tests:        '🧪 צור תרחישי בדיקה',
-        presentation: '📊 צור מצגת',
+      // Add user trigger bubble for non-export actions
+      if (!isExport) {
+        const labels = {
+          summarize:    '📋 סיכום',
+          swagger:      '🔗 מבנה API',
+          tests:        '🧪 תרחישי בדיקה',
+          presentation: '📊 מצגת',
+        }
+        chat.addSpecialMessage({
+          id: Date.now(), role: 'user', type: 'text',
+          content: labels[action] ?? action, timestamp: new Date(), isQuickAction: true,
+        })
       }
 
-      chat.addSpecialMessage({
-        id: Date.now(),
-        role: 'user',
-        type: 'text',
-        content: triggerLabels[action] ?? action,
-        timestamp: new Date(),
-        isQuickAction: true,
-      })
-
       switch (action) {
+
         case 'summarize': {
-          chat.send(SUMMARIZE_PROMPT, project?.id ?? null)
+          const prompt = SUMMARIZE_PROMPTS[contextType] ?? SUMMARIZE_PROMPTS.mini_project
+          chat.send(prompt, contextId)
           break
         }
 
         case 'swagger': {
           setLoadingAction('swagger')
-          const loadId = Date.now() + 1
-          chat.addSpecialMessage({ id: loadId, role: 'assistant', type: 'loading', label: 'טוען מבנה API…', timestamp: new Date() })
+          const lid = Date.now() + 1
+          chat.addSpecialMessage({ id: lid, role: 'assistant', type: 'loading', label: 'טוען מבנה API…', timestamp: new Date() })
           try {
-            const data = await getSwaggerData(project.id)
-            chat.updateMessage(loadId, { type: 'swagger', data })
+            const data = await getSwaggerData(contextId)
+            chat.updateMessage(lid, { type: 'swagger', data })
           } catch (err) {
-            chat.updateMessage(loadId, { type: 'text', content: `⚠ ${err.message}` })
-          } finally {
-            setLoadingAction(null)
-          }
+            chat.updateMessage(lid, { type: 'text', content: `⚠ ${err.message}` })
+          } finally { setLoadingAction(null) }
           break
         }
 
         case 'tests': {
           setLoadingAction('tests')
-          const loadId = Date.now() + 1
-          chat.addSpecialMessage({ id: loadId, role: 'assistant', type: 'loading', label: 'מייצר תרחישי בדיקה עם AI… (כ-20 שניות)', timestamp: new Date() })
+          const lid = Date.now() + 1
+          chat.addSpecialMessage({ id: lid, role: 'assistant', type: 'loading', label: 'מייצר תרחישי בדיקה… (~20s)', timestamp: new Date() })
           try {
-            const data = await generateTestCases(project.id)
-            chat.updateMessage(loadId, { type: 'tests', data: data.test_cases })
+            const data = await generateTestCases(contextId)
+            chat.updateMessage(lid, { type: 'tests', data: data.test_cases })
           } catch (err) {
-            chat.updateMessage(loadId, { type: 'text', content: `⚠ ${err.message}` })
-          } finally {
-            setLoadingAction(null)
-          }
+            chat.updateMessage(lid, { type: 'text', content: `⚠ ${err.message}` })
+          } finally { setLoadingAction(null) }
           break
         }
 
         case 'presentation': {
-          const [style = 'technical'] = args
+          const [style = 'technical'] = rest
           chat.addSpecialMessage({
-            id: Date.now() + 1,
-            role: 'assistant',
-            type: 'presentation',
-            projectId: project.id,
-            projectName: project.name,
-            style,
-            timestamp: new Date(),
+            id: Date.now() + 1, role: 'assistant', type: 'presentation',
+            projectId: contextId, projectName: contextId.split('/').pop(), style, timestamp: new Date(),
           })
+          break
+        }
+
+        case 'export-excel': {
+          setLoadingAction('export-excel')
+          try {
+            const resp = await exportTables()
+            triggerDownload(resp.data, 'sherlock_tables.xlsx',
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+          } catch (err) {
+            console.error('Export Excel failed:', err)
+          } finally { setLoadingAction(null) }
+          break
+        }
+
+        case 'export-word': {
+          setLoadingAction('export-word')
+          try {
+            const resp = await exportProcedures()
+            triggerDownload(resp.data, 'sherlock_procedures.docx',
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+          } catch (err) {
+            console.error('Export Word failed:', err)
+          } finally { setLoadingAction(null) }
           break
         }
 

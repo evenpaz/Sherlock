@@ -1,0 +1,136 @@
+CHECKOUT API — Technical Specification
+Version: 2.0 | Supersedes: v1.2 (2024-11-01)
+
+================================================================================
+1. BASE URL
+================================================================================
+Production:  https://api.payments.example.com/v1
+Staging:     https://api-staging.payments.example.com/v1
+
+================================================================================
+2. AUTHENTICATION
+================================================================================
+Every request requires two headers:
+  X-API-Key:     pk_live_<merchant_key>
+  Authorization: Bearer <jwt_access_token>   (TTL: 1h, refresh via /auth/refresh)
+
+================================================================================
+3. ENDPOINTS
+================================================================================
+
+────────────────────────────────────────────────────────────────────────────────
+POST /checkout/initiate
+────────────────────────────────────────────────────────────────────────────────
+Initiates a checkout session. Returns a session_id used by the frontend Stripe
+Elements to tokenise the card without sending card data to the platform.
+
+Request:
+{
+  "user_id":    "usr_abc123",
+  "amount":     4999,           // integer, minor units (agorot / cents)
+  "currency":   "ILS",          // ISO 4217
+  "order_id":   "ord_xyz789",
+  "capture_immediately": true
+}
+
+Response 201:
+{
+  "session_id":        "sess_xxxxxxxx",
+  "stripe_public_key": "pk_live_...",
+  "expires_at":        "2025-01-10T12:30:00Z"
+}
+
+Response 422 (validation failure):
+{ "error": "validation_error", "field": "amount", "message": "Exceeds per-transaction limit" }
+
+────────────────────────────────────────────────────────────────────────────────
+POST /checkout/confirm
+────────────────────────────────────────────────────────────────────────────────
+Confirms the checkout using the Stripe token returned by Elements.
+Runs pre-payment validation → fraud scoring → Stripe authorisation → capture.
+
+Request:
+{
+  "session_id":          "sess_xxxxxxxx",
+  "stripe_token":        "tok_visa",
+  "capture_immediately": true
+}
+
+Response 201 (success):
+{
+  "payment_id":          "pay_abc123",
+  "status":              "succeeded",
+  "amount":              4999,
+  "currency":            "ILS",
+  "card_last4":          "4242",
+  "card_brand":          "visa",
+  "authorization_code":  "AUTH_001",
+  "fraud_score":         18,
+  "created_at":          "2025-01-10T12:00:01Z"
+}
+
+Response 402 (declined):
+{
+  "error":        "card_declined",
+  "decline_code": "insufficient_funds",
+  "payment_id":   "pay_failed_xyz"
+}
+
+Response 402 (fraud blocked):
+{
+  "error":      "payment_blocked",
+  "payment_id": "pay_blocked_xyz"
+}
+
+────────────────────────────────────────────────────────────────────────────────
+GET /checkout/payments/{payment_id}
+────────────────────────────────────────────────────────────────────────────────
+Returns full payment record.
+
+Response 200:
+{
+  "payment_id":         "pay_abc123",
+  "status":             "succeeded",
+  "amount":             4999,
+  "currency":           "ILS",
+  "user_id":            "usr_abc123",
+  "order_id":           "ord_xyz789",
+  "fraud_score":        18,
+  "created_at":         "2025-01-10T12:00:01Z",
+  "captured_at":        "2025-01-10T12:00:02Z",
+  "provider_ref":       "ch_stripe_abc"
+}
+
+────────────────────────────────────────────────────────────────────────────────
+POST /checkout/payments/{payment_id}/capture
+────────────────────────────────────────────────────────────────────────────────
+Captures a pre-authorised (two-step) payment. Must be called ≤ 7 days after
+POST /checkout/confirm with capture_immediately: false.
+
+Request: { "amount": 4999 }   // optional; partial capture if < authorized amount
+
+Response 200:
+{
+  "payment_id":     "pay_abc123",
+  "status":         "succeeded",
+  "amount_captured": 4999,
+  "captured_at":    "2025-01-11T09:00:00Z"
+}
+
+================================================================================
+4. RATE LIMITS
+================================================================================
+POST /checkout/confirm: 20 req/min per user_id.
+All other endpoints: 200 req/min per API key.
+Headers returned: X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset.
+
+================================================================================
+5. ERROR CODES
+================================================================================
+400 bad_request         Malformed JSON or missing required fields.
+401 unauthorized        Missing or invalid credentials.
+402 card_declined       Stripe declined the card.
+402 payment_blocked     Fraud score ≥ 70.
+422 validation_error    Business rule violation (amount, currency, rate limit).
+429 rate_limited        Too many requests.
+500 internal_error      Unexpected server error — safe to retry once.

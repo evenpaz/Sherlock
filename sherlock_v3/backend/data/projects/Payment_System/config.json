@@ -1,0 +1,18 @@
+{
+  "project_name": "Payment System",
+  "created_at": "2025-01-15T09:00:00",
+  "mini_projects": {
+    "checkout": {
+      "description": "End-to-end checkout and payment processing flow",
+      "missing_info": false,
+      "depends_on_tables": ["payments", "users"],
+      "depends_on_procedures": ["validate_payment"]
+    },
+    "refunds": {
+      "description": "Refund and chargeback management flow",
+      "missing_info": false,
+      "depends_on_tables": ["payments", "refund_requests"],
+      "depends_on_procedures": ["calc_refund"]
+    }
+  }
+}

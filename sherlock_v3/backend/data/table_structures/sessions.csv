@@ -1,0 +1,10 @@
+column_name,data_type,nullable,default,description
+id,BIGINT UNSIGNED,NO,AUTO_INCREMENT,Primary key
+user_id,BIGINT UNSIGNED,NO,,Foreign key → users.id
+token_hash,VARCHAR(64),NO,,SHA-256 hash of the opaque refresh token
+created_at,DATETIME,NO,CURRENT_TIMESTAMP,Session creation timestamp
+expires_at,DATETIME,NO,,Refresh token expiry (30d standard; 90d with remember_me)
+revoked_at,DATETIME,YES,,Set when session is explicitly revoked
+ip_address,VARCHAR(45),YES,,IPv4 or IPv6 address at login time
+user_agent,VARCHAR(512),YES,,Browser/client user-agent string
+device_fingerprint,VARCHAR(64),YES,,Optional device fingerprint hash for binding
